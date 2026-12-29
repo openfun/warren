@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
-from sqlmodel import Session, select
+from sqlmodel import Session, col, select
 from typing_extensions import Annotated  # python <3.9 compat
 
 from warren.db import get_session
@@ -71,8 +71,11 @@ async def read_experiences(  # noqa: PLR0913
             Experience.technical_datatypes.comparator.contains(technical_datatypes)  # type: ignore[union-attr]
         )
 
+    # Break timestamp ties by ID so consecutive pages have a stable order.
     experiences = session.exec(
-        statement.offset(pagination.offset).limit(pagination.limit)
+        statement.order_by(col(Experience.created_at), col(Experience.id))
+        .offset(pagination.offset)
+        .limit(pagination.limit)
     ).all()
 
     logger.debug("Results = %s", experiences)

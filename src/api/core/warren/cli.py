@@ -5,7 +5,7 @@ import json
 import logging
 import sys
 from inspect import Parameter, Signature, signature
-from typing import Optional
+from typing import AsyncIterator, Optional
 from uuid import UUID
 
 import click
@@ -15,11 +15,13 @@ from pydantic import BaseModel
 from warren import __version__ as warren_version
 from warren.xi.client import ExperienceIndex
 from warren.xi.enums import AggregationLevel
+from warren.xi.filters import Pagination
 from warren.xi.indexers.moodle.client import Moodle
 from warren.xi.indexers.moodle.etl import (
     CourseContent,
     Courses,
 )
+from warren.xi.models import ExperienceReadSnapshot
 
 from . import migrations as alembic_migrations
 
@@ -209,16 +211,34 @@ def xi_list():
     """List Experience Index objects."""
 
 
+async def _xi_iter_courses(
+    xi: ExperienceIndex,
+) -> AsyncIterator[ExperienceReadSnapshot]:
+    """Yield indexed LMS courses one page at a time."""
+    pagination = Pagination()
+    while True:
+        courses = await xi.experience.read(
+            aggregation_level=AggregationLevel.THREE, **pagination.dict()
+        )
+        for course in courses:
+            yield course
+        if len(courses) < pagination.limit:
+            return
+        pagination.offset += len(courses)
+
+
+async def _xi_list_courses(xi_url: str):
+    """Print all indexed courses within a single event loop."""
+    xi = ExperienceIndex(url=xi_url)
+    async for experience in _xi_iter_courses(xi):
+        click.echo(f"{experience.id}\t{experience.title}")
+
+
 @xi_list.command("courses")
 @click.option("--xi-url", "-x", default="")
 def xi_list_courses(xi_url: str):
     """List indexed LMS courses."""
-    xi = ExperienceIndex(url=xi_url)
-    experiences = asyncio.run(
-        xi.experience.read(aggregation_level=AggregationLevel.THREE)
-    )
-    for experience in experiences:
-        click.echo(f"{experience.id}\t{experience.title}")
+    asyncio.run(_xi_list_courses(xi_url))
 
 
 async def _xi_list_course_content(course_id: UUID, xi_url: str):
@@ -352,8 +372,7 @@ async def _xi_index_all(
     indexer_courses = Courses(lms=lms, xi=xi, ignore_errors=ignore_errors)
     await indexer_courses.execute()
 
-    experiences = await xi.experience.read(aggregation_level=AggregationLevel.THREE)
-    for experience in experiences:
+    async for experience in _xi_iter_courses(xi):
         course = await xi.experience.get(object_id=experience.id)
         if course is None:
             raise click.BadParameter(
