@@ -622,7 +622,9 @@ async def test_experiences_read_default(
     number_experiences = 200
     ExperienceFactory.create_batch_sync(number_experiences)
 
-    experiences = db_session.exec(select(Experience)).all()
+    experiences = sorted(
+        db_session.exec(select(Experience)), key=lambda exp: (exp.created_at, exp.id)
+    )
 
     # Retrieve experiences without any query parameters
     response = await http_client.get(
@@ -672,11 +674,12 @@ async def test_experiences_read_pagination(
     """Test the pagination behavior of retrieving experiences."""
     ExperienceFactory.__session__ = db_session
 
-    # Create some experiences in the database
-    ExperienceFactory.create_batch_sync(number_experiences)
+    # Identical timestamps require a stable tie-breaker across page boundaries.
+    with freeze_time("2024-01-01"):
+        ExperienceFactory.create_batch_sync(number_experiences)
 
     # Assert the expected number of experiences have been created
-    experiences = db_session.exec(select(Experience)).all()
+    experiences = sorted(db_session.exec(select(Experience)), key=lambda exp: exp.id)
     assert len(experiences) == number_experiences
 
     # Get experiences with pagination

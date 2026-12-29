@@ -4,7 +4,7 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from http import HTTPStatus
-from pathlib import PurePath
+from pathlib import PurePosixPath
 from typing import List, Optional, Protocol, Tuple, Union
 from urllib.parse import quote_plus
 from uuid import UUID
@@ -67,7 +67,7 @@ class BaseCRUD(ABC):
         Returns:
             str: The constructed URL.
         """
-        return str(PurePath(self._base_url).joinpath(quote_plus(str(path))))
+        return str(PurePosixPath(self._base_url).joinpath(quote_plus(str(path))))
 
     @abstractmethod
     async def create(self, data):

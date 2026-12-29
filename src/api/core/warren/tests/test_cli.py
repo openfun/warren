@@ -1,7 +1,7 @@
 """Test Warren commands functions."""
 
 # ruff: noqa: S106
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, call
 
 import pytest
 from alembic import command as alembic_command
@@ -481,7 +481,23 @@ def test_xi_index_course_content_command_with_unknown_course(monkeypatch):
     assert "Unknown course fake-course-id. It should be indexed first!" in result.output
 
 
-def test_xi_index_all(monkeypatch):
+@pytest.fixture(params=[3, 100, 201])
+def indexed_courses(request, monkeypatch):
+    """Serve the indexed courses in pages, including a final short or empty page."""
+    courses = [
+        ExperienceReadSnapshot(
+            **ExperienceFactory.build_dict(
+                exclude=set(), aggregation_level=AggregationLevel.THREE
+            )
+        )
+        for _ in range(request.param)
+    ]
+    pages = [courses[i : i + 100] for i in range(0, len(courses) + 1, 100)]
+    monkeypatch.setattr(CRUDExperience, "read", AsyncMock(side_effect=pages))
+    return courses
+
+
+def test_xi_index_all(monkeypatch, indexed_courses):
     """Test warren xi index all command."""
     runner = CliRunner()
 
@@ -491,20 +507,6 @@ def test_xi_index_all(monkeypatch):
     monkeypatch.setattr(Moodle, "__init__", moodle_client_mock)
     monkeypatch.setattr(Courses, "execute", courses_indexer_execute_mock)
 
-    xi_experience_read_mock = AsyncMock(
-        return_value=[
-            ExperienceRead(
-                **ExperienceFactory.build_dict(
-                    exclude=set(), id="ce0927fa-5f72-4623-9d29-37ef45c39609"
-                )
-            ),
-            ExperienceRead(
-                **ExperienceFactory.build_dict(
-                    exclude=set(), id="a0fb8abc-96d8-4b32-8551-f36a064a6a3f"
-                )
-            ),
-        ]
-    )
     xi_experience_get_mock = AsyncMock(
         return_value=ExperienceRead(
             **ExperienceFactory.build_dict(
@@ -514,7 +516,6 @@ def test_xi_index_all(monkeypatch):
     )
     content_indexer_execute_mock = AsyncMock()
 
-    monkeypatch.setattr(CRUDExperience, "read", xi_experience_read_mock)
     monkeypatch.setattr(CRUDExperience, "get", xi_experience_get_mock)
     monkeypatch.setattr(CourseContent, "execute", content_indexer_execute_mock)
 
@@ -540,7 +541,10 @@ def test_xi_index_all(monkeypatch):
         url="http://moodle.foo.com", token="faketoken", timeout=42.0
     )
     courses_indexer_execute_mock.assert_called()
-    content_indexer_execute_mock.assert_called()
+    assert xi_experience_get_mock.await_args_list == [
+        call(object_id=course.id) for course in indexed_courses
+    ]
+    assert content_indexer_execute_mock.await_count == len(indexed_courses)
 
 
 def test_xi_list_courses_command_when_no_course_exists(monkeypatch):
@@ -567,29 +571,9 @@ def test_xi_list_courses_command_when_no_course_exists(monkeypatch):
     xi_experience_read_mock.assert_called()
 
 
-def test_xi_list_courses_command(monkeypatch):
+def test_xi_list_courses_command(indexed_courses):
     """Test warren xi list courses command."""
     runner = CliRunner()
-
-    courses = [
-        ExperienceReadSnapshot(
-            **ExperienceFactory.build_dict(
-                exclude=set(), aggregation_level=AggregationLevel.THREE
-            )
-        ),
-        ExperienceReadSnapshot(
-            **ExperienceFactory.build_dict(
-                exclude=set(), aggregation_level=AggregationLevel.THREE
-            )
-        ),
-        ExperienceReadSnapshot(
-            **ExperienceFactory.build_dict(
-                exclude=set(), aggregation_level=AggregationLevel.THREE
-            )
-        ),
-    ]
-    xi_experience_read_mock = AsyncMock(return_value=courses)
-    monkeypatch.setattr(CRUDExperience, "read", xi_experience_read_mock)
 
     result = runner.invoke(
         cli,
@@ -603,8 +587,11 @@ def test_xi_list_courses_command(monkeypatch):
     )
 
     assert result.exit_code == 0
-    assert result.output == "".join([f"{c.id}\t{c.title}\n" for c in courses])
-    xi_experience_read_mock.assert_called()
+    assert result.output == "".join(f"{c.id}\t{c.title}\n" for c in indexed_courses)
+    assert CRUDExperience.read.await_args_list == [
+        call(aggregation_level=AggregationLevel.THREE, offset=offset, limit=100)
+        for offset in range(0, len(indexed_courses) + 1, 100)
+    ]
 
 
 def test_xi_list_course_content_command_with_unknown_course(monkeypatch):
