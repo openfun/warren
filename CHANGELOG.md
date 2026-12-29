@@ -13,6 +13,11 @@ and this project adheres to
 - Moved daily indicator calculation to project core for reuse across plugins as
   mixins.
 
+### Fixed
+
+- [xi] List and index all courses, including those beyond the first 100 results.
+- [xi] Use forward slashes in Experience Index URLs on Windows.
+
 ## [0.5.0] - 2024-07-16
 
 ### Changed
